@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault-injected-app
+  labels:
+    app: vault-injected-app
+  annotations:
+    vault.hashicorp.com/agent-inject: "true"
+    vault.hashicorp.com/agent-inject-secret-database-config: "secret/data/database"
+    vault.hashicorp.com/agent-inject-template-database-config: |
+      {{- with secret "secret/data/database" -}}
+      export DATABASE_URL="{{ .Data.data.url }}"
+      export DATABASE_USER="{{ .Data.data.username }}"
+      export DATABASE_PASSWORD="{{ .Data.data.password }}"
+      {{- end -}}
+    vault.hashicorp.com/role: "webapp"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vault-injected-app
+  template:
+    metadata:
+      labels:
+        app: vault-injected-app
+        vault-injection: enabled
+    spec:
+      serviceAccountName: vault-injected-app-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+      - name: app
+        image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/csp-repo:latest
+        ports:
+        - containerPort: 8080
+        securityContext:
+          privileged: false
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          capabilities:
+            drop: ["ALL"]
+        env:
+        - name: VAULT_ADDR
+          value: "http://vault.vault.svc:8200"
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          source /vault/secrets/database-config
+          exec /app/main
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+        livenessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        volumeMounts:
+        - name: vault-secrets
+          mountPath: /vault/secrets
+          readOnly: true
+      volumes:
+      - name: vault-secrets
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault-injected-app-sa
+  labels:
+    app: vault-injected-app
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault-injected-app
+  labels:
+    app: vault-injected-app
+spec:
+  selector:
+    app: vault-injected-app
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+  type: ClusterIP
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vault-injected-app-role
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vault-injected-app-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: vault-injected-app-role
+subjects:
+- kind: ServiceAccount
+  name: vault-injected-app-sa

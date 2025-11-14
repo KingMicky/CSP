@@ -1,0 +1,186 @@
+apiVersion: tekton.dev/v1beta1
+kind: Pipeline
+metadata:
+  name: csp-build-scan-sign-deploy
+spec:
+  params:
+  - name: git-url
+    type: string
+  - name: git-revision
+    type: string
+    default: main
+  - name: image-registry
+    type: string
+  - name: image-name
+    type: string
+  workspaces:
+  - name: shared-workspace
+  tasks:
+  - name: fetch-source
+    taskRef:
+      name: git-clone
+    workspaces:
+    - name: output
+      workspace: shared-workspace
+    params:
+    - name: url
+      value: $(params.git-url)
+    - name: revision
+      value: $(params.git-revision)
+
+  - name: build-image
+    taskRef:
+      name: kaniko
+    runAfter:
+    - fetch-source
+    workspaces:
+    - name: source
+      workspace: shared-workspace
+    params:
+    - name: IMAGE
+      value: $(params.image-registry)/$(params.image-name):$(tasks.fetch-source.results.commit)
+
+  - name: scan-vulnerabilities
+    taskRef:
+      name: trivy-scan
+    runAfter:
+    - build-image
+    params:
+    - name: image-ref
+      value: $(params.image-registry)/$(params.image-name):$(tasks.fetch-source.results.commit)
+
+  - name: sign-image
+    taskRef:
+      name: cosign-sign
+    runAfter:
+    - scan-vulnerabilities
+    params:
+    - name: image-ref
+      value: $(params.image-registry)/$(params.image-name):$(tasks.fetch-source.results.commit)
+
+  - name: deploy-to-staging
+    taskRef:
+      name: kubectl-deploy
+    runAfter:
+    - sign-image
+    workspaces:
+    - name: source
+      workspace: shared-workspace
+    params:
+    - name: environment
+      value: staging
+    - name: image-tag
+      value: $(tasks.fetch-source.results.commit)
+
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: trivy-scan
+spec:
+  params:
+  - name: image-ref
+    type: string
+  steps:
+  - name: scan
+    image: aquasecurity/trivy:latest
+    script: |
+      #!/bin/bash
+      set -e
+
+      echo "Scanning image: $(params.image-ref)"
+
+      trivy image \
+        --format json \
+        --output /tmp/results.json \
+        --severity HIGH,CRITICAL \
+        $(params.image-ref)
+
+      if [ -s /tmp/results.json ]; then
+        echo "Vulnerabilities found:"
+        jq '.Results[].Vulnerabilities[] | select(.Severity == "HIGH" or .Severity == "CRITICAL") | .VulnerabilityID + ": " + .Title' /tmp/results.json
+        exit 1
+      else
+        echo "No high or critical vulnerabilities found"
+      fi
+
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: cosign-sign
+spec:
+  params:
+  - name: image-ref
+    type: string
+  steps:
+  - name: sign
+    image: gcr.io/projectsigstore/cosign:v2.2.3
+    script: |
+      #!/bin/bash
+      set -e
+
+      echo "Signing image: $(params.image-ref)"
+
+      cosign sign \
+        --key awskms:///arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012 \
+        $(params.image-ref)
+
+      echo "Verifying signature..."
+      cosign verify \
+        --key awskms:///arn:aws:kms:us-east-1:123456789012:key/12345678-1234-1234-1234-123456789012 \
+        $(params.image-ref)
+
+---
+apiVersion: tekton.dev/v1beta1
+kind: Task
+metadata:
+  name: kubectl-deploy
+spec:
+  params:
+  - name: environment
+    type: string
+  - name: image-tag
+    type: string
+  workspaces:
+  - name: source
+  steps:
+  - name: deploy
+    image: lachlanevenson/k8s-kubectl:latest
+    script: |
+      #!/bin/bash
+      set -e
+
+      echo "Deploying to $(params.environment) with image tag: $(params.image-tag)"
+
+      sed -i 's|{{IMAGE_TAG}}|$(params.image-tag)|g' $(workspaces.source.path)/kubernetes/workloads/deployment.yaml
+      sed -i 's|{{ENVIRONMENT}}|$(params.environment)|g' $(workspaces.source.path)/kubernetes/workloads/deployment.yaml
+
+      kubectl apply -f $(workspaces.source.path)/kubernetes/workloads/
+
+      kubectl rollout status deployment/csp-app -n $(params.environment)
+
+---
+apiVersion: tekton.dev/v1beta1
+kind: PipelineRun
+metadata:
+  name: csp-pipeline-run
+spec:
+  pipelineRef:
+    name: csp-build-scan-sign-deploy
+  params:
+  - name: git-url
+    value: https://github.com/your-org/container-security-platform.git
+  - name: image-registry
+    value: "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+  - name: image-name
+    value: csp-repo
+  workspaces:
+  - name: shared-workspace
+    volumeClaimTemplate:
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi

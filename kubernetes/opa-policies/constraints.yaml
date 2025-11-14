@@ -1,0 +1,68 @@
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPAllowedRepos
+metadata:
+  name: allowed-repos
+spec:
+  match:
+    kinds:
+      - apiVersion: v1
+        kind: Pod
+  parameters:
+    repos:
+      - "123456789012.dkr.ecr.us-east-1.amazonaws.com/"
+      - "registry.k8s.io/"
+      - "k8s.gcr.io/"
+      - "docker.io/library/"
+      - "docker.io/bitnami/"
+
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPHostFilesystem
+metadata:
+  name: psp-host-filesystem
+spec:
+  match:
+    kinds:
+      - apiVersion: v1
+        kind: Pod
+  parameters:
+    allowedHostPaths:
+    - pathPrefix: "/proc"
+      readOnly: true
+    - pathPrefix: "/etc/hosts"
+      readOnly: true
+    - pathPrefix: "/etc/resolv.conf"
+      readOnly: true
+
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPPrivilegedContainer
+metadata:
+  name: psp-privileged-container
+spec:
+  match:
+    kinds:
+      - apiVersion: v1
+        kind: Pod
+
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPRootGroup
+metadata:
+  name: psp-root-group
+spec:
+  match:
+    kinds:
+      - apiVersion: v1
+        kind: Pod
+
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sPSPRootUser
+metadata:
+  name: psp-root-user
+spec:
+  match:
+    kinds:
+      - apiVersion: v1
+        kind: Pod

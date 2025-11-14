@@ -1,0 +1,46 @@
+cache:
+  type: fs
+  options:
+    path: /tmp/trivy/cache
+
+db:
+  type: boltdb
+  options:
+    path: /tmp/trivy/db/trivy.db
+
+scan:
+  scanners:
+    - vuln
+    - secret
+    - config
+  parallel: 4
+  timeout: 10m
+
+report:
+  format: table
+  output: /tmp/trivy/results.json
+  severity:
+    - CRITICAL
+    - HIGH
+    - MEDIUM
+    - LOW
+    - UNKNOWN
+
+vulnerability:
+  type: library
+  ignore-unfixed: false
+  ignore-file: .trivyignore
+  pkg-types:
+    - os
+    - library
+
+secret:
+  config: /etc/trivy/secret.yaml
+
+config:
+  check-for-updates: true
+  cache-dir: /tmp/trivy/cache
+
+misc:
+  debug: false
+  quiet: false

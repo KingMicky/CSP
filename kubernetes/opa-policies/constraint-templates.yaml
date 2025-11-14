@@ -1,0 +1,185 @@
+apiVersion: templates.gatekeeper.sh/v1beta1
+kind: ConstraintTemplate
+metadata:
+  name: k8spspallowedrepos
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sPSPAllowedRepos
+      validation:
+        openAPIV3Schema:
+          properties:
+            repos:
+              type: array
+              items:
+                type: string
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8spspallowedrepos
+
+        violation[{"msg": msg}] {
+          container := input.review.object.spec.containers[_]
+          satisfied := [good | repo = input.parameters.repos[_] ; good = startswith(container.image, repo)]
+          not any(satisfied)
+          msg := sprintf("container <%v> has an invalid image repo <%v>, allowed repos are %v", [container.name, container.image, input.parameters.repos])
+        }
+
+        violation[{"msg": msg}] {
+          container := input.review.object.spec.initContainers[_]
+          satisfied := [good | repo = input.parameters.repos[_] ; good = startswith(container.image, repo)]
+          not any(satisfied)
+          msg := sprintf("initContainer <%v> has an invalid image repo <%v>, allowed repos are %v", [container.name, container.image, input.parameters.repos])
+        }
+
+---
+apiVersion: templates.gatekeeper.sh/v1beta1
+kind: ConstraintTemplate
+metadata:
+  name: k8spsphostfilesystem
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sPSPHostFilesystem
+      validation:
+        openAPIV3Schema:
+          properties:
+            allowedHostPaths:
+              type: array
+              items:
+                properties:
+                  pathPrefix:
+                    type: string
+                  readOnly:
+                    type: boolean
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8spsphostfilesystem
+
+        violation[{"msg": msg, "details": {}}] {
+          volume := input.review.object.spec.volumes[_]
+          volume.hostPath
+          allowedPaths := input.parameters.allowedHostPaths
+          path := volume.hostPath.path
+          not allowed_path(allowedPaths, path)
+          msg := sprintf("hostPath volume <%v> is not allowed, pod: <%v>. Allowed path: <%v>", [path, input.review.object.metadata.name, allowedPaths])
+        }
+
+        allowed_path(allowedPaths, path) {
+          allowedPath := allowedPaths[_]
+          startswith(path, allowedPath.pathPrefix)
+        }
+
+---
+apiVersion: templates.gatekeeper.sh/v1beta1
+kind: ConstraintTemplate
+metadata:
+  name: k8spspprivilegedcontainer
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sPSPPrivilegedContainer
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8spspprivilegedcontainer
+
+        violation[{"msg": msg, "details": {}}] {
+          c := input.review.object.spec.containers[_]
+          c.securityContext.privileged
+          msg := sprintf("Privileged container is not allowed: %v, securityContext: %v", [c.name, c.securityContext])
+        }
+
+        violation[{"msg": msg, "details": {}}] {
+          c := input.review.object.spec.initContainers[_]
+          c.securityContext.privileged
+          msg := sprintf("Privileged initContainer is not allowed: %v, securityContext: %v", [c.name, c.securityContext])
+        }
+
+---
+apiVersion: templates.gatekeeper.sh/v1beta1
+kind: ConstraintTemplate
+metadata:
+  name: k8spsprootgroup
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sPSPRootGroup
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8spsprootgroup
+
+        violation[{"msg": msg, "details": {}}] {
+          has_field(input.review.object.spec, "securityContext")
+          has_field(input.review.object.spec.securityContext, "runAsGroup")
+          input.review.object.spec.securityContext.runAsGroup == 0
+          msg := sprintf("Root group is not allowed: %v", [input.review.object.metadata.name])
+        }
+
+        violation[{"msg": msg, "details": {}}] {
+          c := input.review.object.spec.containers[_]
+          has_field(c, "securityContext")
+          has_field(c.securityContext, "runAsGroup")
+          c.securityContext.runAsGroup == 0
+          msg := sprintf("Root group is not allowed: %v, container: %v", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg, "details": {}}] {
+          c := input.review.object.spec.initContainers[_]
+          has_field(c, "securityContext")
+          has_field(c.securityContext, "runAsGroup")
+          c.securityContext.runAsGroup == 0
+          msg := sprintf("Root group is not allowed: %v, initContainer: %v", [input.review.object.metadata.name, c.name])
+        }
+
+        has_field(object, field) = true {
+          object[field]
+        }
+
+---
+apiVersion: templates.gatekeeper.sh/v1beta1
+kind: ConstraintTemplate
+metadata:
+  name: k8spsprootuser
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sPSPRootUser
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8spsprootuser
+
+        violation[{"msg": msg, "details": {}}] {
+          has_field(input.review.object.spec, "securityContext")
+          has_field(input.review.object.spec.securityContext, "runAsUser")
+          input.review.object.spec.securityContext.runAsUser == 0
+          msg := sprintf("Root user is not allowed: %v", [input.review.object.metadata.name])
+        }
+
+        violation[{"msg": msg, "details": {}}] {
+          c := input.review.object.spec.containers[_]
+          has_field(c, "securityContext")
+          has_field(c.securityContext, "runAsUser")
+          c.securityContext.runAsUser == 0
+          msg := sprintf("Root user is not allowed: %v, container: %v", [input.review.object.metadata.name, c.name])
+        }
+
+        violation[{"msg": msg, "details": {}}] {
+          c := input.review.object.spec.initContainers[_]
+          has_field(c, "securityContext")
+          has_field(c.securityContext, "runAsUser")
+          c.securityContext.runAsUser == 0
+          msg := sprintf("Root user is not allowed: %v, initContainer: %v", [input.review.object.metadata.name, c.name])
+        }
+
+        has_field(object, field) = true {
+          object[field]
+        }

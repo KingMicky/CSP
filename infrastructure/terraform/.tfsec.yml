@@ -1,0 +1,19 @@
+---
+severity: "high"
+minimum_severity: "high"
+
+exclude:
+  - "aws-s3-enable-bucket-encryption"
+  - "aws-s3-enable-versioning"
+  - "aws-s3-specify-public-access-block"
+
+include:
+  - "aws-ec2-require-vpc-flow-logs-for-all-vpcs"
+  - "aws-iam-enable-mfa"
+  - "aws-iam-no-password-reuse"
+  - "aws-kms-auto-rotate-keys"
+  - "aws-rds-enable-performance-insights"
+  - "aws-s3-enable-bucket-logging"
+  - "aws-s3-enable-versioning"
+  - "aws-s3-encryption-customer-key"
+  - "aws-vpc-no-excessive-port-access"
